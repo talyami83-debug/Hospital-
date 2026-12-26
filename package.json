@@ -1,0 +1,12 @@
+{
+  "name": "hospital-appointments",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Arabic appointment booking app using Node.js built-in modules and SQLite",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}

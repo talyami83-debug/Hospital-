@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>حجز المواعيد الطبية</title>
+  <style>
+    :root { font-family: system-ui, sans-serif; color: #172b4d; background: #f4f7fb; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header { background: #126a70; color: white; padding: 1.2rem max(1rem, calc((100% - 900px) / 2)); }
+    main { max-width: 900px; margin: 2rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.4rem; margin: 0; }
+    h2 { font-size: 1.15rem; margin-top: 0; }
+    .card { background: white; border-radius: 12px; box-shadow: 0 2px 12px #16324f12; padding: 1.25rem; margin: 1rem 0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: .9rem; }
+    label { display: grid; gap: .35rem; font-size: .92rem; }
+    input, select, button { font: inherit; border-radius: 7px; padding: .65rem .75rem; }
+    input, select { width: 100%; border: 1px solid #cbd5e1; background: white; color: inherit; }
+    button { border: 0; color: white; background: #126a70; cursor: pointer; }
+    button.secondary { background: #5b677a; }
+    button.danger { background: #a93c3c; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+    .message { min-height: 1.5rem; color: #a12e2e; margin: .5rem 0 0; }
+    .message.ok { color: #126a42; }
+    .appt { border-top: 1px solid #e6ebf0; padding: .8rem 0; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header><h1>نظام حجز المواعيد الطبية</h1></header>
+  <main>
+    <section id="auth" class="card">
+      <div class="row"><h2 id="authTitle">تسجيل الدخول</h2><button id="mode" class="secondary" type="button">إنشاء حساب</button></div>
+      <form id="authForm">
+        <div class="grid">
+          <label id="nameField" hidden>الاسم<input name="name" autocomplete="name"></label>
+          <label>رقم الهاتف<input name="phone" inputmode="tel" autocomplete="tel" required></label>
+          <label>كلمة المرور<input name="password" type="password" autocomplete="current-password" minlength="8" required></label>
+        </div>
+        <p id="authMessage" class="message" role="status"></p>
+        <button id="authSubmit" type="submit">دخول</button>
+      </form>
+    </section>
+
+    <section id="app" hidden>
+      <div class="card row"><strong id="welcome"></strong><button id="logout" class="secondary" type="button">تسجيل الخروج</button></div>
+      <section id="booking" class="card">
+        <h2>حجز موعد جديد</h2>
+        <form id="bookingForm">
+          <div class="grid">
+            <label>الطبيب<select name="doctor" required></select></label>
+            <label>التاريخ<input name="date" type="date" required></label>
+            <label>الوقت<select name="time" required><option value="">اختر الطبيب والتاريخ أولاً</option></select></label>
+          </div>
+          <p id="bookingMessage" class="message" role="status"></p>
+          <button type="submit">تأكيد الحجز</button>
+        </form>
+      </section>
+      <section class="card">
+        <h2 id="apptTitle">مواعيدي</h2>
+        <div id="appointments"></div>
+      </section>
+      <section id="doctorAdmin" class="card" hidden>
+        <h2>إضافة طبيب</h2>
+        <form id="doctorForm" class="grid">
+          <label>اسم الطبيب<input name="name" required></label>
+          <label>القسم<input name="dep" required></label>
+          <div><button type="submit">إضافة</button><p id="doctorMessage" class="message" role="status"></p></div>
+        </form>
+      </section>
+    </section>
+  </main>
+  <script>
+    const $ = s => document.querySelector(s);
+    let registering = false, currentUser = null;
+    const api = async (path, options = {}) => {
+      const response = await fetch('/api/' + path, {
+        ...options,
+        headers: { 'Content-Type': 'application/json', ...options.headers },
+        body: options.body ? JSON.stringify(options.body) : undefined
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'تعذر إكمال الطلب');
+      return data;
+    };
+    const message = (el, text, ok = false) => { el.textContent = text; el.classList.toggle('ok', ok); };
+
+    $('#mode').addEventListener('click', () => {
+      registering = !registering;
+      $('#authTitle').textContent = registering ? 'إنشاء حساب جديد' : 'تسجيل الدخول';
+      $('#authSubmit').textContent = registering ? 'إنشاء الحساب' : 'دخول';
+      $('#mode').textContent = registering ? 'لدي حساب بالفعل' : 'إنشاء حساب';
+      $('#nameField').hidden = !registering;
+      $('#authForm [name=password]').autocomplete = registering ? 'new-password' : 'current-password';
+      message($('#authMessage'), '');
+    });
+
+    $('#authForm').addEventListener('submit', async event => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      const body = Object.fromEntries(form.entries());
+      try {
+        await api(registering ? 'register' : 'login', { method: 'POST', body });
+        await loadApp();
+      } catch (error) { message($('#authMessage'), error.message); }
+    });
+
+    async function loadDoctors() {
+      const doctors = await api('doctors');
+      const select = $('#bookingForm [name=doctor]');
+      select.replaceChildren(new Option('اختر الطبيب', ''));
+      doctors.forEach(d => select.add(new Option(`${d.name} - ${d.dep}`, d.id)));
+    }
+
+    async function loadTimes() {
+      const form = $('#bookingForm');
+      const doctor = form.elements.doctor.value, date = form.elements.date.value;
+      const select = form.elements.time;
+      select.replaceChildren(new Option('اختر الوقت', ''));
+      if (!doctor || !date) return;
+      try {
+        const taken = new Set(await api(`taken?id=${encodeURIComponent(doctor)}&date=${encodeURIComponent(date)}`));
+        const slots = ['09:00','09:30','10:00','10:30','11:00','11:30','12:00','13:00','13:30','14:00','14:30','15:00'];
+        const now = new Date();
+        slots.forEach(time => {
+          const option = new Option(time, time);
+          const candidate = new Date(`${date}T${time}`);
+          option.disabled = taken.has(time) || candidate <= now || new Date(`${date}T12:00`).getDay() === 5;
+          select.add(option);
+        });
+      } catch (error) { message($('#bookingMessage'), error.message); }
+    }
+    $('#bookingForm [name=doctor]').addEventListener('change', loadTimes);
+    $('#bookingForm [name=date]').addEventListener('change', loadTimes);
+
+    $('#bookingForm').addEventListener('submit', async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      try {
+        await api('appts', { method: 'POST', body: { doctor: form.elements.doctor.value, date: form.elements.date.value, time: form.elements.time.value } });
+        message($('#bookingMessage'), 'تم حجز الموعد بنجاح', true);
+        await Promise.all([loadTimes(), loadAppointments()]);
+      } catch (error) { message($('#bookingMessage'), error.message); }
+    });
+
+    async function loadAppointments() {
+      const appointments = await api('appts');
+      const root = $('#appointments');
+      root.replaceChildren();
+      if (!appointments.length) { root.textContent = 'لا توجد مواعيد حالياً'; return; }
+      appointments.forEach(a => {
+        const row = document.createElement('div');
+        row.className = 'appt row';
+        const detail = document.createElement('span');
+        detail.textContent = `${a.date} - ${a.time} | ${a.doctor} (${a.dep})${currentUser.role === 'admin' ? ` | المريض: ${a.patient} - ${a.phone}` : ''}`;
+        const cancel = document.createElement('button');
+        cancel.className = 'danger';
+        cancel.type = 'button';
+        cancel.textContent = 'إلغاء';
+        cancel.addEventListener('click', async () => {
+          if (!confirm('هل تريد إلغاء هذا الموعد؟')) return;
+          try { await api(`appts?id=${encodeURIComponent(a.id)}`, { method: 'DELETE' }); await loadAppointments(); await loadTimes(); }
+          catch (error) { alert(error.message); }
+        });
+        row.append(detail, cancel);
+        root.append(row);
+      });
+    }
+
+    $('#doctorForm').addEventListener('submit', async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      try {
+        await api('doctors', { method: 'POST', body: { name: form.elements.name.value, dep: form.elements.dep.value } });
+        form.reset();
+        message($('#doctorMessage'), 'تمت إضافة الطبيب', true);
+        await loadDoctors();
+      } catch (error) { message($('#doctorMessage'), error.message); }
+    });
+
+    $('#logout').addEventListener('click', async () => {
+      try { await api('logout', { method: 'POST' }); location.reload(); }
+      catch (error) { alert(error.message); }
+    });
+
+    async function loadApp() {
+      const user = await api('me');
+      if (!user.name) { $('#auth').hidden = false; $('#app').hidden = true; return; }
+      currentUser = user;
+      $('#auth').hidden = true;
+      $('#app').hidden = false;
+      $('#welcome').textContent = `مرحباً ${user.name}`;
+      $('#doctorAdmin').hidden = user.role !== 'admin';
+      $('#booking').hidden = user.role === 'admin';
+      $('#apptTitle').textContent = user.role === 'admin' ? 'جميع المواعيد' : 'مواعيدي';
+      await Promise.all([loadDoctors(), loadAppointments()]);
+    }
+    loadApp().catch(error => message($('#authMessage'), error.message));
+  </script>
+</body>
+</html>
